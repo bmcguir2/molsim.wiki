@@ -1,0 +1,39 @@
+# Introduction
+
+The `mcmc` module of `molsim` was designed to facilitate development and computation of composable modeling of astronomical spectra. More simply put, the design philosophy behind a lot of how the code is implemented was to allow users create "building blocks" of models, put them together transparently, and then perform MCMC sampling: regardless of whether it's one molecule, one components, or multiple molecules and multiple sources. At its core, the abstraction is really quite simple: 
+
+1. A "model" comprises the physical description of the emission - basically `Source` in the main `molsim` modules. Every parameter within a model - i.e. excitation temperature, column density - is encoded in the model as random variables
+2. Together with a molecular catalog, a model simulates emission.
+3. We can "score" how well this model predicts the observed data by evaluating the likelihood - akin to the mean squared error.
+4. Assuming every model operates independently, we can combine multiple models of emission together by combining their likelihoods: in log space, this is the sum of the log likelihood.
+5. MCMC sampling attempts to maximize the log likelihood (i.e. produce models that are most likely associated with the data) with some randomness.
+
+The abstraction in the `mcmc` module is to ask a user to define a "model" that inherits from `AbstractModel` which evaluates the likelihood, and use `EmceeHelper` that will carry out sampling _over_ a given model.
+
+This wiki entry serves to explain how things were implemented, how a typical user working with TMC-1 may look at modeling, and how you can put together _your own_ model using the building blocks and with object oriented programming principles like inheritance. 
+
+# Implementation
+
+This section will go module by module, starting from how probability distributions are implemented.
+
+## `mcmc.base`
+
+At the heart of statistics, we need to be able to evaluate the likelihood of a probability distribution. The top parent of this is the `AbstractDistribution` class, which implements a bunch of abstract methods that dictate how a probability distribution _should_ behave. This includes a `param` property, which holds parameters for parameterized distributions (e.g. Gaussians), a `sample` method that draws a random sample, and a `ln_likelihood` that evaluates the log likelihood given a value.
+
+All other distributions inherit from this class, which encode different behaviors:
+
+### `DeltaLikelihood`
+
+This is the simplest likelihood, and is used to effectively "freeze" parameters in MCMC sampling: every value except the initial value returns `-np.inf`, which corresponds to impossible likelihoods. When sampling, this basically means that a parameter belonging to this distribution will never find any other value.
+
+### `UniformLikelihood`
+
+This is the least informative (not information free!) distribution currently implemented; basically gives equal weighting to every parameter value within a specified range.
+
+### `GaussianLikelihood`
+
+This is the most informative distribution currently implemented, defined by a most likely value (`mu`) and spread (`var`).
+
+The way that these distributions are primarily used is in definition of the priors: we can basically control how sampling works by making certain parameter values infinitely unlikely, while biasing towards certain values _we think_ are more likely than others (with Gaussians, for example). The `sample` method for each distribution is used to initialize MCMC sampling, so that we nominally comprise the parameter space as adequately as possible.
+
+The last class in `mcmc.base` is `EmceeHelper`, which abstracts out a lot of micromanagement for carrying out MCMC simulations, and analyzing the results. In particular, the `EmceeHelper.sample` method will - given a corresponding MCMC model - carry out the MCMC sampling using the `emcee` package, with options to restart sampling from where it left off, and how the prior is initialized. Some important things to keep in mind is that when sampling is requested, the first order of business is to carry out `likelihood_checks`, which ensure that the initial positions are indeed valid. This, and the sampling progress are logged in the file `emcee_sampling.log`.
