@@ -121,9 +121,11 @@ If done manually, the way this model is meant to be instantiated is by providing
 
 This is a subclass of `CompositeModel`, that implements the model used to describe A/E nuclear spin symmetry states of the methyl chains in TMC-1, as described in Siebert _et al._ (2021, submitted). This model separates the treatment of a methyl chain into nominally two separate catalogs, such that they have their own column densities and excitation temperatures, however share source sizes and radial velocities (they have to be the same "molecule").
 
+This is also a great example of showing how a new model can be adapted, as the code associated with this subclass doesn't modify a lot of the core behaviors, aside from essentially how the model is created. Without needing to add things directly into the module codebase, if you wanted to create your own model, you can simply create a script in your working directory that implements a subclass like this.
+
 ***
 
-Now that there's been some explanation of how everything was designed, we can summarize  and provide some concrete use case scenarios to illustrate how you can compose your own model.
+Now that there's been some explanation of how everything was designed, we can summarize and provide some concrete use case scenarios to illustrate how you can compose your own model.
 
 Let's say, for example, you wanted to perform sampling over a single molecule/component. If you wanted to do things atomically, you create a distribution object for each parameter first, and then instantiate the `SingleComponent` model with those distributions:
 
@@ -143,4 +145,65 @@ model = SingleComponent(ss, ..., obs, molecule)
 
 ```python
 model = SingleComponent.from_yml("model.yml")
+```
+
+With a model defined, you can then create a sampling helper object:
+
+```python
+from molsim.mcmc.base import EmceeHelper
+
+# this fudges the initial position, as it is needed to support
+# legacy formats
+initial = [0,] * 5
+
+helper = EmceeHelper(initial)
+
+# 200 chains, 10_000 steps, and `scale=None` samples from priors to obtain
+# the initial walker positions
+helper.sample(model, walkers=200, iterations=10_000, scale=None)
+```
+
+...and that's nominally it! The rest is analyzing the data, which would be another wiki page.
+
+Let's consider a more complicated case, where we want to simulate two molecules that are cospatial. To do so, we can use the `CompositeModel` class to compose two models of two molecules:
+
+```python
+from molsim.mcmc.models import CompositeModel
+
+# make your two molecules as single components
+molecule_A = SingleComponent(...)
+molecule_B = SingleComponent(...)
+
+# we expect 8 free parameters by sharing source size and radial velocity
+# the first two parameters correspond to shared parameters
+indices = [
+   [0, 1, 2, 3, 4,],
+   [0, 1, 5, 6, 7,]
+]
+
+joint = CompositeModel(indices, molecule_A, molecule_B)
+```
+
+Alternatively, using the `from_yml` class method we can create the `CompositeModel` by defining the models in a YAML file:
+
+```yaml
+param_indices: [[0, 1, 2, 3, 4,], [0, 1, 5, 6, 7,]]
+model_A:
+  model: SingleComponent
+  yml_path: model_A.yml
+model_B:
+  model: SingleComponent
+  yml_path: model_B.yml
+```
+
+Note that the `model` key has to match what the class is called _exactly_. You would then call:
+
+```python
+joint = CompositeModel.from_yml("joint_model.yml")
+```
+
+Regardless, the sampling is done in the exact same way as before:
+
+```python
+helper.sample(joint, walkers=200, iterations=10_000)
 ```
