@@ -56,6 +56,8 @@ The log likelihood is then returned to the MCMC sampler, which factors this in f
 
 Now how the bog standard models are actually implemented bifuricates in the current version of the code.
 
+As a sidenote, generally each model class will have a `from_yml` class method that is used to create a model based on a YAML input file.
+
 ### `SingleComponent`
 
 This class is the simplest model type, and is closest to the base abstraction of "here are parameters, simulate the emission of a molecule". This class encapsulates five parameters encoded as probability distributions, as well as an `Observation` and `Molecule` object from `molsim`. The former is holds the observational data that is later used for the log likelihood calculation, and the `Molecule` object is used to hold the catalog for simulation, as well as to compute the partition function.
@@ -69,4 +71,76 @@ class NewModel(SingleComponent):
             return -np.inf
         else:
             return 0.
+```
+
+### `MultiComponent`
+
+In the next step up, we generalize to multiple sources of emission with the same molecule. By in large, the abstraction basically has a `MultiComponent` model comprise multiple "submodels" of `SingleComponent`, and the likelihood methods of `MultiComponent` know to iterate over each `SingleComponent` and add up their log probabilities. Admittedly, the code in this class is a bit spaghetti and needs refactoring to help with transparency.
+
+### `TMC1FourComponent`
+
+As a special type of `MultiComponent`, this class encodes a constraint on _four velocity components_:
+
+```python
+    def prior_constraint(self, parameters: np.ndarray) -> float:
+        ="""
+        Applies the TMC-1 four component velocity constraint, where we
+        make sure that the four velocity components do not stray too
+        far from one another.
+        Parameters
+        ----------
+        parameters : np.ndarray
+            NumPy 1D array containing parameter values
+        Returns
+        -------
+        float
+            Return zero if the constraints are met, otherwise negative
+            infinity.
+        """
+        vlsr1, vlsr2, vlsr3, vlsr4 = parameters[[4, 5, 6, 7]]
+        if (
+            (vlsr1 < (vlsr2 - 0.05))
+            and (vlsr2 < (vlsr3 - 0.05))
+            and (vlsr3 < (vlsr4 - 0.05))
+            and (vlsr2 < (vlsr1 + 0.3))
+            and (vlsr3 < (vlsr2 + 0.3))
+            and (vlsr4 < (vlsr3 + 0.3))
+        ):
+            return 0.0
+        else:
+            return -np.inf
+```
+
+### `CompositeModel`
+
+This model actually inherits from `AbstractModel`, whereas the previous ones described is kind of daisy chain where each model builds on top of another. The `CompositeModel` builds in the molecule direction: instead of more velocity components, we work on simulating multiple molecules. The encapsulation is more or less the same, although the way parameters are stored is quite different, as it builds around the capability to share parameters by using array indexing to reference a value and distribution. The other particular associated with this type of model is that it will interpolate the simulated spectrum onto a common frequency grid for _every_ molecule.
+
+If done manually, the way this model is meant to be instantiated is by providing a nested list of parameter indices, and a variable number of `Model` objects. Functionally, parameter passing is the same as any other model as before (i.e. 1D `np.ndarray`), however iterates jointly on each model/parameter index set.
+
+### `TMC1MethylChains`
+
+This is a subclass of `CompositeModel`, that implements the model used to describe A/E nuclear spin symmetry states of the methyl chains in TMC-1, as described in Siebert _et al._ (2021, submitted). This model separates the treatment of a methyl chain into nominally two separate catalogs, such that they have their own column densities and excitation temperatures, however share source sizes and radial velocities (they have to be the same "molecule").
+
+***
+
+Now that there's been some explanation of how everything was designed, we can summarize  and provide some concrete use case scenarios to illustrate how you can compose your own model.
+
+Let's say, for example, you wanted to perform sampling over a single molecule/component. If you wanted to do things atomically, you create a distribution object for each parameter first, and then instantiate the `SingleComponent` model with those distributions:
+
+```python
+from molsim.mcmc.base import UniformLikelihood
+from molsim.mcmc.models import SingleComponent
+
+# set up distributions
+ss = UniformLikelihood.from_dict("source", **{"min": 0., "max": 400.})
+...
+
+# ... omits the parameter distributions, obs and molecule are molsim objects
+model = SingleComponent(ss, ..., obs, molecule)
+```
+
+...or the preferred way is to load from a YAML file:
+
+```python
+model = SingleComponent.from_yml("model.yml")
 ```
