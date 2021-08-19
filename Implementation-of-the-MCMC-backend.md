@@ -207,3 +207,5 @@ Regardless, the sampling is done in the exact same way as before:
 ```python
 helper.sample(joint, walkers=200, iterations=10_000)
 ```
+
+You can, of course, replace `SingleComponent` with other model types: for instance, a `TMC1FourComponent` to get four velocity components for a single molecule, and so on. The thing to keep in mind of course is that there's a gap between low and high level interfaces: there's a lot of flexibility in doing things atomically and piecing things together, and you can also get away without much code with the high level (i.e. `from_yml` class methods) API.
