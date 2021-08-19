@@ -36,4 +36,37 @@ This is the most informative distribution currently implemented, defined by a mo
 
 The way that these distributions are primarily used is in definition of the priors: we can basically control how sampling works by making certain parameter values infinitely unlikely, while biasing towards certain values _we think_ are more likely than others (with Gaussians, for example). The `sample` method for each distribution is used to initialize MCMC sampling, so that we nominally comprise the parameter space as adequately as possible.
 
+### `EmceeHelper`
+
 The last class in `mcmc.base` is `EmceeHelper`, which abstracts out a lot of micromanagement for carrying out MCMC simulations, and analyzing the results. In particular, the `EmceeHelper.sample` method will - given a corresponding MCMC model - carry out the MCMC sampling using the `emcee` package, with options to restart sampling from where it left off, and how the prior is initialized. Some important things to keep in mind is that when sampling is requested, the first order of business is to carry out `likelihood_checks`, which ensure that the initial positions are indeed valid. This, and the sampling progress are logged in the file `emcee_sampling.log`.
+
+***
+
+## `mcmc.models`
+
+This module is where the bulk of the module lives (and definitely in dire need for refactoring). At the core, we have `AbstractModel`, which - similar to `AbstractDistribution` - dictates how each model should behave. Every model needs a way to calculate the prior likelihood of a set of parameters, simulate a spectrum, and evaluate the log likelihood given observational data. The order of things is thus:
+
+1. Call `compute_prior_likelihood` on the same set of parameters
+   - Call `prior_constraint` first, which provides user flexibility _beyond_ distributions (i.e. tying velocity components together)
+2. Call `compute_log_likelihood`
+   - Call `simulate_spectrum` given the parameters
+   - Calculate the log likelihood; essentially `obs - calc`
+
+The log likelihood is then returned to the MCMC sampler, which factors this in for deciding what to do in the next step.
+
+Now how the bog standard models are actually implemented bifuricates in the current version of the code.
+
+### `SingleComponent`
+
+This class is the simplest model type, and is closest to the base abstraction of "here are parameters, simulate the emission of a molecule". This class encapsulates five parameters encoded as probability distributions, as well as an `Observation` and `Molecule` object from `molsim`. The former is holds the observational data that is later used for the log likelihood calculation, and the `Molecule` object is used to hold the catalog for simulation, as well as to compute the partition function.
+
+When it comes to evaluating the prior likelihood, it's simply a matter of looping over each of the distributions and the corresponding parameter value, and returning the sum of the log probabilities. Before that, however, the method will call `prior_constraint`, which, by default does nothing but allows for a user to override this method to provide fine-grain control over sampling by writing `if-else` statements that trigger on certain parameter values, and returning `-np.inf`. For example, we write a `NewModel` class that has the same behavior as `SingleComponent` except we modify the prior constraint:
+
+```python
+class NewModel(SingleComponent):
+    def prior_constraint(self, parameters: np.ndarray):
+        if parameters[0] >= parameters[1]:
+            return -np.inf
+        else:
+            return 0.
+```
